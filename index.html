@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bee Crossy Flowers</title>
+    <style>
+        body {
+            margin: 0;
+            background: radial-gradient(circle, #2c3e50, #0f171e);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+        }
+        #game-container {
+            position: relative;
+            box-shadow: 0 25px 50px rgba(0,0,0,0.6);
+            border-radius: 16px;
+            overflow: hidden;
+        }
+        canvas {
+            background-color: #55b02e;
+            display: block;
+        }
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            right: 20px;
+            display: flex;
+            justify-content: space-between;
+            pointer-events: none;
+        }
+        .ui-box {
+            background: rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            padding: 8px 20px;
+            border-radius: 12px;
+            color: white;
+            font-size: 20px;
+            font-weight: 800;
+            letter-spacing: 1px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+        }
+        .ui-box span {
+            color: #ffd700;
+            text-shadow: 0 0 10px rgba(255, 215, 0, 0.5);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="ui">
+            <div class="ui-box">LEVEL: <span id="level">1</span></div>
+            <div class="ui-box">SCORE: <span id="score">0</span></div>
+        </div>
+        <canvas id="gameCanvas" width="500" height="700"></canvas>
+    </div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const scoreElement = document.getElementById("score");
+const levelElement = document.getElementById("level");
+
+const GRID_SIZE = 50;
+const COLS = canvas.width / GRID_SIZE;
+const DISTANCE_TO_HIVE = 15; 
+
+let player;
+let rows = [];
+let cameraY = 0;
+let score = 0;
+let currentLevel = 1;
+let gameOver = false;
+
+class Bee {
+    constructor() {
+        this.reset();
+    }
+
+    reset() {
+        this.gridX = Math.floor(COLS / 2);
+        this.gridY = 2; 
+        this.x = this.gridX * GRID_SIZE;
+        this.y = canvas.height - (this.gridY * GRID_SIZE);
+        this.wingWave = 0;
+    }
+
+    update() {
+        const targetX = this.gridX * GRID_SIZE + 5;
+        const targetY = canvas.height - (this.gridY * GRID_SIZE) + 5;
+        this.x += (targetX - this.x) * 0.25;
+        this.y += (targetY - this.y) * 0.25;
+        this.wingWave += 0.4; // Efek kepakan sayap
+    }
+
+    draw() {
+        ctx.save();
+        
+        // Shadow Efek lebah terbang
+        ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
+        ctx.beginPath();
+        ctx.ellipse(this.x + 20, this.y + 28, 14, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Badan Lebah (Gradasi Kuning Emas)
+        let bodyGrad = ctx.createRadialGradient(this.x+15, this.y+15, 2, this.x+20, this.y+20, 18);
+        bodyGrad.addColorStop(0, '#FFE875');
+        bodyGrad.addColorStop(1, '#F39C12');
+        ctx.fillStyle = bodyGrad;
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#34495E';
+        ctx.beginPath();
+        ctx.ellipse(this.x + 20, this.y + 18, 18, 14, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Strip Hitam Keren
+        ctx.fillStyle = "#2C3E50";
+        ctx.fillRect(this.x + 12, this.y + 5, 4, 26);
+        ctx.fillRect(this.x + 22, this.y + 5, 4, 26);
+
+        // Mata Bulat Lucu
+        ctx.fillStyle = "#000";
+        ctx.beginPath();
+        ctx.arc(this.x + 32, this.y + 13, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Sayap Kiri & Kanan Bergetar
+        ctx.fillStyle = "rgba(236, 240, 241, 0.8)";
+        let wingOffset = Math.sin(this.wingWave) * 3;
+        
+        ctx.beginPath(); // Kiri
+        ctx.ellipse(this.x + 14, this.y + 4, 7, 12 + wingOffset, -Math.PI/5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath(); // Kanan
+        ctx.ellipse(this.x + 24, this.y + 4, 7, 12 - wingOffset, Math.PI/5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        
+        ctx.restore();
+    }
+}
+
+class Row {
+    constructor(gridY, level) {
+        this.gridY = gridY;
+        this.y = canvas.height - (gridY * GRID_SIZE);
+        this.flowers = [];
+        
+        if (gridY > 2 && (gridY - 2) % DISTANCE_TO_HIVE === 0) {
+            this.type = 'hive-lane';
+        } else {
+            this.type = Math.random() > 0.4 ? 'flower-lane' : 'safe-lane';
+        }
+
+        let baseSpeed = Math.random() * 1.5 + 1.2;
+        let speedMultiplier = 1 + (level - 1) * 0.3; 
+        this.speed = baseSpeed * speedMultiplier * (Math.random() > 0.5 ? 1 : -1);
+
+        if (this.type === 'flower-lane') {
+            let count = Math.floor(Math.random() * 2) + 2; 
+            
+            // Palet variasi warna bunga
+            const colors = ['#FF4757', '#9B59B6', '#3498DB']; // Merah, Ungu, Biru
+            const shapes = ['round', 'star'];
+
+            for(let i = 0; i < count; i++) {
+                this.flowers.push({
+                    x: Math.random() * canvas.width,
+                    color: colors[Math.floor(Math.random() * colors.length)],
+                    shape: shapes[Math.floor(Math.random() * shapes.length)],
+                    petals: Math.floor(Math.random() * 2) + 5, // 5 atau 6 kelopak
+                    rotation: Math.random() * Math.PI
+                });
+            }
+        }
+    }
+
+    update() {
+        if (this.type === 'flower-lane') {
+            this.flowers.forEach(flower => {
+                flower.x += this.speed;
+                flower.rotation += 0.02; // Efek bunga berputar pelan
+                if (flower.x > canvas.width + 50) flower.x = -50;
+                if (flower.x < -50) flower.x = canvas.width + 50;
+            });
+        }
+    }
+
+    draw() {
+        // RENDER JALUR/TANAH
+        if (this.type === 'safe-lane') {
+            // Jalur Aman: Rumput Gelap dengan Batu Setapak
+            ctx.fillStyle = "#479b24";
+            ctx.fillRect(0, this.y + cameraY, canvas.width, GRID_SIZE);
+            ctx.fillStyle = "#7f8c8d";
+            for(let i = 15; i < canvas.width; i += 60) {
+                ctx.beginPath();
+                ctx.ellipse(i, this.y + cameraY + 25, 16, 10, 0, 0, Math.PI*2);
+                ctx.fill();
+            }
+        } else if (this.type === 'hive-lane') {
+            // Jalur Sarang Madu (Emas/Madu)
+            let hiveGrad = ctx.createLinearGradient(0, this.y + cameraY, 0, this.y + cameraY + GRID_SIZE);
+            hiveGrad.addColorStop(0, '#F39C12');
+            hiveGrad.addColorStop(1, '#D35400');
+            ctx.fillStyle = hiveGrad;
+            ctx.fillRect(0, this.y + cameraY, canvas.width, GRID_SIZE);
+        } else {
+            // Jalur Bunga: Rumput Terang dengan grid pattern halus
+            ctx.fillStyle = "#55b02e";
+            ctx.fillRect(0, this.y + cameraY, canvas.width, GRID_SIZE);
+            ctx.fillStyle = "rgba(255,255,255,0.05)";
+            for(let i = 0; i < canvas.width; i += 50) {
+                if((i/50 + this.gridY) % 2 === 0) {
+                    ctx.fillRect(i, this.y + cameraY, 50, GRID_SIZE);
+                }
+            }
+        }
+
+        // Garis Pembatas Grid Tipis
+        ctx.strokeStyle = "rgba(0,0,0,0.04)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(0, this.y + cameraY, canvas.width, GRID_SIZE);
+
+        // RENDER VISUAL HIVE (SARANG)
+        if (this.type === 'hive-lane') {
+            ctx.save();
+            ctx.fillStyle = "rgba(255,255,255,0.2)";
+            ctx.font = "italic bold 16px 'Segoe UI'";
+            ctx.textAlign = "center";
+            ctx.fillText("✦ BEE HIVE ✦", canvas.width / 2, this.y + cameraY + 31);
+            
+            // Gambar Heksagonal Sarang Madu di ujung-ujung
+            ctx.strokeStyle = "#FFF";
+            ctx.lineWidth = 2;
+            for(let bx = 30; bx < canvas.width; bx += 80) {
+                ctx.fillStyle = "#FFD700";
+                ctx.beginPath();
+                ctx.arc(bx, this.y + cameraY + 25, 12, 0, Math.PI*2);
+                ctx.fill();
+                ctx.stroke();
+            }
+            ctx.restore();
+        }
+
+        // RENDER VARIASI BUNGA
+        if (this.type === 'flower-lane') {
+            this.flowers.forEach(flower => {
+                let fx = flower.x;
+                let fy = this.y + cameraY + 25;
+                ctx.save();
+                ctx.translate(fx, fy);
+                ctx.rotate(flower.rotation);
+
+                ctx.fillStyle = flower.color;
+                ctx.strokeStyle = "rgba(0,0,0,0.15)";
+                ctx.lineWidth = 1.5;
+
+                if (flower.shape === 'round') {
+                    // Tipe Kelopak Bulat Daizy
+                    for (let i = 0; i < flower.petals; i++) {
+                        ctx.rotate((Math.PI * 2) / flower.petals);
+                        ctx.beginPath();
+                        ctx.ellipse(12, 0, 9, 6, 0, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.stroke();
+                    }
+                } else {
+                    // Tipe Kelopak Bintang / Lancip
+                    for (let i = 0; i < flower.petals; i++) {
+                        ctx.rotate((Math.PI * 2) / flower.petals);
+                        ctx.beginPath();
+                        ctx.moveTo(0, -6);
+                        ctx.lineTo(18, 0);
+                        ctx.lineTo(0, 6);
+                        ctx.closePath();
+                        ctx.fill();
+                        ctx.stroke();
+                    }
+                }
+
+                // Inti Tengah Bunga (Kuning Cerah + Efek 3D)
+                ctx.fillStyle = "#FFFF00";
+                ctx.beginPath();
+                ctx.arc(0, 0, 7, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+                
+                // Titik Kilau Putih kecil di tengah bunga
+                ctx.fillStyle = "#FFF";
+                ctx.beginPath();
+                ctx.arc(-2, -2, 2, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.restore();
+            });
+        }
+    }
+}
+
+function init() {
+    player = new Bee();
+    rows = [];
+    cameraY = 0;
+    score = 0;
+    currentLevel = 1;
+    gameOver = false;
+    
+    for (let i = 0; i < 20; i++) {
+        let newRow = new Row(i, currentLevel);
+        if (i <= 2) { 
+            newRow.type = 'safe-lane';
+            newRow.flowers = [];
+        }
+        rows.push(newRow);
+    }
+}
+
+window.addEventListener("keydown", (e) => {
+    if (gameOver) {
+        init();
+        return;
+    }
+
+    if (e.key === "ArrowUp" || e.key === "w") {
+        player.gridY++;
+        let currentStep = player.gridY - 2;
+        if(currentStep > score) score = currentStep;
+
+        if (currentStep > 0 && currentStep % DISTANCE_TO_HIVE === 0) {
+            let calculatedLevel = Math.floor(currentStep / DISTANCE_TO_HIVE) + 1;
+            if (calculatedLevel > currentLevel) {
+                currentLevel = calculatedLevel;
+            }
+        }
+    }
+    if (e.key === "ArrowDown" || e.key === "s") {
+        if (player.gridY > 2) player.gridY--;
+    }
+    if (e.key === "ArrowLeft" || e.key === "a") {
+        if (player.gridX > 0) player.gridX--;
+    }
+    if (e.key === "ArrowRight" || e.key === "d") {
+        if (player.gridX < COLS - 1) player.gridX++;
+    }
+});
+
+function checkCollision() {
+    let playerRow = rows.find(r => r.gridY === player.gridY);
+    if (playerRow && playerRow.type === 'flower-lane') {
+        playerRow.flowers.forEach(flower => {
+            let pX = player.x + 20;
+            let pY = player.y + 20;
+            let fX = flower.x;
+            let fY = playerRow.y + 25;
+
+            let dist = Math.hypot(pX - fX, pY - fY);
+            if (dist < 26) { // Area tabrakan disesuaikan agar pas
+                gameOver = true;
+            }
+        });
+    }
+}
+
+function gameLoop() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    let highestRowY = rows[rows.length - 1].gridY;
+    if (player.gridY > highestRowY - 10) {
+        for (let i = 1; i <= 10; i++) {
+            rows.push(new Row(highestRowY + i, currentLevel));
+        }
+    }
+
+    let targetCameraY = (player.gridY * GRID_SIZE) - canvas.height + 250;
+    cameraY += (targetCameraY - cameraY) * 0.08;
+
+    rows.forEach(row => {
+        row.update();
+        row.draw();
+    });
+
+    player.update();
+    ctx.save();
+    ctx.translate(0, cameraY);
+    player.draw();
+    ctx.restore();
+
+    checkCollision();
+
+    scoreElement.innerText = score;
+    levelElement.innerText = currentLevel;
+
+    if (gameOver) {
+        ctx.fillStyle = "rgba(15, 23, 30, 0.85)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        ctx.fillStyle = "#FF4757";
+        ctx.font = "bold 28px 'Segoe UI'";
+        ctx.textAlign = "center";
+        ctx.fillText("YOU KILLED THE BEE!", canvas.width / 2, canvas.height / 2 - 40);
+        
+        ctx.fillStyle = "#FFD700";
+        ctx.font = "600 20px 'Segoe UI'";
+        ctx.fillText(`Total Score: ${score}  |  Level Achieved: ${currentLevel}`, canvas.width / 2, canvas.height / 2 + 10);
+        
+        ctx.fillStyle = "#FFF";
+        ctx.font = "16px 'Segoe UI'";
+        ctx.fillText("Press any keyboard key to repeat", canvas.width / 2, canvas.height / 2 + 65);
+    }
+
+    requestAnimationFrame(gameLoop);
+}
+
+init();
+gameLoop();
+</script>
+
+</body>
+</html>
